@@ -1,0 +1,164 @@
+package se.reseberattaren.data
+
+import org.json.JSONObject
+import java.util.Locale
+
+/** Frågor mot Wikidatas SPARQL-tjänst. */
+object Wikidata {
+    private const val ENDPOINT = "https://query.wikidata.org/sparql"
+    private const val SV_WIKI = "<https://sv.wikipedia.org/>"
+
+    private suspend fun sparql(query: String): List<Map<String, String>> {
+        val json = Http.getJson(
+            "$ENDPOINT?format=json&query=" + Http.enc(query),
+            accept = "application/sparql-results+json",
+        )
+        val bindings = json.getJSONObject("results").getJSONArray("bindings")
+        return (0 until bindings.length()).map { i ->
+            val b: JSONObject = bindings.getJSONObject(i)
+            b.keys().asSequence().associateWith { k -> b.getJSONObject(k).getString("value") }
+        }
+    }
+
+    private fun qid(uri: String) = uri.substringAfterLast('/')
+
+    private fun titleFromArticleUrl(url: String?): String? =
+        url?.substringAfter("/wiki/")
+            ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+            ?.replace('_', ' ')
+
+    private fun parsePoint(wkt: String?): Pair<Double, Double>? {
+        // "Point(18.06 59.33)" -> (lat, lon)
+        val m = wkt?.let { Regex("""Point\(([-\d.eE]+) ([-\d.eE]+)\)""").find(it) } ?: return null
+        return m.groupValues[2].toDouble() to m.groupValues[1].toDouble()
+    }
+
+    /**
+     * Orter (human settlement, Q486972) inom [radiusKm] från punkten,
+     * som har en artikel på svenska Wikipedia.
+     */
+    suspend fun nearbyPlaces(lat: Double, lon: Double, radiusKm: Double, limit: Int = 15): List<Place> {
+        val q = """
+            SELECT ?place ?placeLabel ?loc ?dist ?pop ?article WHERE {
+              SERVICE wikibase:around {
+                ?place wdt:P625 ?loc .
+                bd:serviceParam wikibase:center "Point(${fmt(lon)} ${fmt(lat)})"^^geo:wktLiteral ;
+                                wikibase:radius "${fmt(radiusKm)}" ;
+                                wikibase:distance ?dist .
+              }
+              ?place wdt:P31/wdt:P279* wd:Q486972 .
+              ?article schema:about ?place ; schema:isPartOf $SV_WIKI .
+              OPTIONAL { ?place wdt:P1082 ?pop . }
+              SERVICE wikibase:label { bd:serviceParam wikibase:language "sv,en" . }
+            } ORDER BY ?dist LIMIT ${limit * 3}
+        """.trimIndent()
+        return toPlaces(sparql(q)).take(limit)
+    }
+
+    /** Söker en ort på namn (för provläge hemifrån). */
+    suspend fun searchPlace(name: String): Place? {
+        val search = Http.getJson(
+            "https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&type=item&limit=7" +
+                "&language=sv&uselang=sv&search=" + Http.enc(name)
+        ).getJSONArray("search")
+        val ids = (0 until search.length()).map { search.getJSONObject(it).getString("id") }
+        if (ids.isEmpty()) return null
+        val q = """
+            SELECT ?place ?placeLabel ?loc ?pop ?article WHERE {
+              VALUES ?place { ${ids.joinToString(" ") { "wd:$it" }} }
+              ?place wdt:P625 ?loc .
+              ?article schema:about ?place ; schema:isPartOf $SV_WIKI .
+              OPTIONAL { ?place wdt:P1082 ?pop . }
+              SERVICE wikibase:label { bd:serviceParam wikibase:language "sv,en" . }
+            }
+        """.trimIndent()
+        val places = toPlaces(sparql(q))
+        // Behåll sökordningen från Wikidata (mest relevant först).
+        return ids.firstNotNullOfOrNull { id -> places.firstOrNull { it.id == id } }
+    }
+
+    private fun toPlaces(rows: List<Map<String, String>>): List<Place> =
+        rows.groupBy { qid(it.getValue("place")) }.map { (id, group) ->
+            val r = group.first()
+            val point = parsePoint(r["loc"])
+            Place(
+                id = id,
+                name = r["placeLabel"] ?: id,
+                lat = point?.first,
+                lon = point?.second,
+                population = group.mapNotNull { it["pop"]?.toDoubleOrNull()?.toLong() }.maxOrNull(),
+                distanceKm = r["dist"]?.toDoubleOrNull(),
+                articleTitle = titleFromArticleUrl(r["article"]),
+            )
+        }.sortedBy { it.distanceKm ?: 0.0 }
+
+    /** Personer födda på orten, sorterade efter hur kända de är (antal språkversioner). */
+    suspend fun peopleBornIn(placeId: String, limit: Int = 40): List<Person> {
+        val q = """
+            SELECT ?p ?pLabel ?desc ?n WHERE {
+              ?p wdt:P19 wd:$placeId ; wikibase:sitelinks ?n .
+              OPTIONAL { ?p schema:description ?desc . FILTER(LANG(?desc) = "sv") }
+              SERVICE wikibase:label { bd:serviceParam wikibase:language "sv,en" . }
+            } ORDER BY DESC(?n) LIMIT $limit
+        """.trimIndent()
+        return sparql(q).map {
+            Person(qid(it.getValue("p")), it["pLabel"] ?: "", it["desc"], it["n"]?.toIntOrNull() ?: 0)
+        }.filter { it.name.isNotBlank() && !it.name.matches(Regex("Q\\d+")) }
+            .distinctBy { it.id }
+    }
+
+    /** Händelser (med datum) som ägt rum på orten. */
+    suspend fun eventsAt(placeId: String, limit: Int = 25): List<Event> {
+        val q = """
+            SELECT ?e ?eLabel ?desc ?date ?n WHERE {
+              { ?e wdt:P276 wd:$placeId . } UNION { ?e wdt:P131 wd:$placeId . ?e wdt:P585 ?d0 . }
+              ?e wdt:P585|wdt:P580 ?date ; wikibase:sitelinks ?n .
+              FILTER NOT EXISTS { ?e wdt:P31 wd:Q5 . }
+              OPTIONAL { ?e schema:description ?desc . FILTER(LANG(?desc) = "sv") }
+              SERVICE wikibase:label { bd:serviceParam wikibase:language "sv" . }
+            } ORDER BY DESC(?n) LIMIT ${limit * 2}
+        """.trimIndent()
+        return sparql(q).map {
+            Event(
+                id = qid(it.getValue("e")),
+                name = it["eLabel"] ?: "",
+                description = it["desc"],
+                year = it["date"]?.let { d -> Regex("""^(-?\d{1,4})""").find(d)?.value?.toIntOrNull() },
+                sitelinks = it["n"]?.toIntOrNull() ?: 0,
+            )
+        }.filter { it.name.isNotBlank() && !it.name.matches(Regex("Q\\d+")) }
+            .distinctBy { it.id }
+            .take(limit)
+    }
+
+    /** Idrottsklubbar med säte på orten. */
+    suspend fun sportsClubs(placeId: String, limit: Int = 5): List<String> {
+        val q = """
+            SELECT ?c ?cLabel ?n WHERE {
+              ?c wdt:P159|wdt:P131 wd:$placeId ; wdt:P31/wdt:P279* wd:Q847017 ; wikibase:sitelinks ?n .
+              SERVICE wikibase:label { bd:serviceParam wikibase:language "sv" . }
+            } ORDER BY DESC(?n) LIMIT ${limit * 2}
+        """.trimIndent()
+        return sparql(q).mapNotNull { it["cLabel"] }
+            .filterNot { it.matches(Regex("Q\\d+")) }
+            .distinct()
+            .take(limit)
+    }
+
+    /** Maträtter och livsmedel som kommer från orten. */
+    suspend fun localFoods(placeId: String, limit: Int = 5): List<String> {
+        val q = """
+            SELECT DISTINCT ?f ?fLabel WHERE {
+              ?f wdt:P2341|wdt:P1071|wdt:P495 wd:$placeId .
+              { ?f wdt:P31/wdt:P279* wd:Q2095 . } UNION { ?f wdt:P31/wdt:P279* wd:Q746549 . }
+              SERVICE wikibase:label { bd:serviceParam wikibase:language "sv" . }
+            } LIMIT ${limit * 2}
+        """.trimIndent()
+        return sparql(q).mapNotNull { it["fLabel"] }
+            .filterNot { it.matches(Regex("Q\\d+")) }
+            .distinct()
+            .take(limit)
+    }
+
+    private fun fmt(d: Double) = String.format(Locale.US, "%.5f", d)
+}
