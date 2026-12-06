@@ -248,10 +248,10 @@ class TravelService : Service(), LocationListener {
         val small = Settings.current.includeSmallPlaces
         return candidates
             .filter { force || it.id !in visited }
-            .filter { small || (it.population ?: 0) >= 1000 }
+            .filter { small || (it.population ?: 0L) >= 1000L }
             .minByOrNull { p ->
                 val d = p.distanceKm ?: 0.0
-                d / (1.0 + ln(1.0 + (p.population ?: 50).toDouble()) / 4.0)
+                d / (1.0 + ln(1.0 + (p.population ?: 50L).toDouble()) / 4.0)
             }
     }
 

@@ -116,7 +116,7 @@ class Narrator(context: Context) : TextToSpeech.OnInitListener {
         tts.setPitch(s.pitch)
         val wanted = s.voiceName?.let { name -> tts.voices.orEmpty().firstOrNull { it.name == name } }
         if (wanted != null) {
-            if (tts.voice?.name != wanted.name) tts.voice = wanted
+            if (tts.voice?.name != wanted.name) tts.setVoice(wanted)
         } else {
             tts.setLanguage(Locale("sv", "SE"))
         }
@@ -145,7 +145,9 @@ class Narrator(context: Context) : TextToSpeech.OnInitListener {
             val id = "u${counter.incrementAndGet()}"
             if (tts.speak(part, TextToSpeech.QUEUE_ADD, params, id) != TextToSpeech.SUCCESS) finished()
             // En kort paus mellan stycken.
-            tts.playSilentUtterance(500, TextToSpeech.QUEUE_ADD, null)
+            inFlight.incrementAndGet()
+            val pauseId = "p${counter.incrementAndGet()}"
+            if (tts.playSilentUtterance(500, TextToSpeech.QUEUE_ADD, pauseId) != TextToSpeech.SUCCESS) finished()
         }
     }
 
