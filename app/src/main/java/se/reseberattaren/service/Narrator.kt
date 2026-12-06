@@ -125,7 +125,11 @@ class Narrator(context: Context) : TextToSpeech.OnInitListener {
     /** Läser upp ett kort prov med vald röst. */
     fun preview() {
         stop()
-        speak("Hej! Jag är din reseberättare. Nu passerar vi Gränna, känt för sina polkagrisar.")
+        if (Settings.current.commentator) {
+            speak("Och här kommer vi nu in mot Gränna! Polkagrisarnas hemstad, mina vänner, och vilken utsikt över Vättern!")
+        } else {
+            speak("Hej! Jag är din reseberättare. Nu passerar vi Gränna, känt för sina polkagrisar.")
+        }
     }
 
     val isSpeaking: Boolean get() = inFlight.get() > 0

@@ -14,6 +14,7 @@ data class AppSettings(
     val includeSmallPlaces: Boolean = true,
     val voiceName: String? = null,   // null = talsyntesens standardröst
     val pitch: Float = 1.0f,         // lägre = mörkare röst, högre = ljusare
+    val commentator: Boolean = false, // berätta i livlig sportkommentatorstil
 )
 
 /** Enkla inställningar som sparas i SharedPreferences och exponeras som StateFlow. */
@@ -36,6 +37,7 @@ object Settings {
             includeSmallPlaces = prefs.getBoolean("smallPlaces", true),
             voiceName = prefs.getString("voiceName", null),
             pitch = prefs.getFloat("pitch", 1.0f),
+            commentator = prefs.getBoolean("commentator", false),
         )
     }
 
@@ -49,6 +51,7 @@ object Settings {
             .putBoolean("smallPlaces", s.includeSmallPlaces)
             .putString("voiceName", s.voiceName)
             .putFloat("pitch", s.pitch)
+            .putBoolean("commentator", s.commentator)
             .apply()
     }
 }

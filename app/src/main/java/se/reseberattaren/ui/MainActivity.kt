@@ -265,6 +265,19 @@ fun SettingsCard(narrator: Narrator, voices: List<se.reseberattaren.service.Voic
 
             Spacer(Modifier.padding(4.dp))
             Text("Berättarröst", fontWeight = FontWeight.Bold)
+            SwitchRow("Sportkommentatorstil", settings.commentator) { on ->
+                Settings.update { s ->
+                    if (on) {
+                        // Mörk, manlig röst i lite högre tempo och livligare formuleringar.
+                        val male = voices.firstOrNull { it.gender == "Man" && it.offline }
+                            ?: voices.firstOrNull { it.gender == "Man" }
+                        s.copy(commentator = true, pitch = 0.8f, speechRate = 1.15f, voiceName = male?.name ?: s.voiceName)
+                    } else {
+                        s.copy(commentator = false, pitch = 1.0f, speechRate = 1.0f)
+                    }
+                }
+                narrator.preview()
+            }
             val selectedLabel = voices.firstOrNull { it.name == settings.voiceName }?.label ?: "Standardröst"
             ExposedDropdownMenuBox(expanded = voiceMenu, onExpandedChange = { voiceMenu = it }) {
                 OutlinedTextField(

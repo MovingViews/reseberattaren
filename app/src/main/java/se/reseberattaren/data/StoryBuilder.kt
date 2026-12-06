@@ -65,6 +65,21 @@ object StoryBuilder {
             .trim()
     }
 
+    private val commentatorIntros = listOf(
+        "Och här kommer vi nu in mot %s!",
+        "Hallå där! Nu passerar vi %s, och det här är en ort med mycket att berätta.",
+        "Och nu, kära resenärer, är det dags för %s!",
+        "Vi rullar vidare, och där ser vi %s!",
+    )
+
+    private val commentator get() = se.reseberattaren.Settings.current.commentator
+
+    private fun introLine(name: String): String =
+        if (commentator) commentatorIntros.random().format(name) else "Nu passerar vi $name."
+
+    /** Rubrik före ett ämne, livligare i kommentatorläget. */
+    private fun heading(normal: String, lively: String) = if (commentator) lively else normal
+
     private fun listJoin(items: List<String>): String = when (items.size) {
         0 -> ""
         1 -> items[0]
@@ -126,7 +141,7 @@ object StoryBuilder {
 
         // Intro
         val intro = buildString {
-            append("Nu passerar vi ${place.name}.")
+            append(introLine(place.name))
             val lead = article?.lead?.let { sentences(it, if (detailed) 3 else 2) }.orEmpty()
             if (lead.isNotBlank()) append(' ').append(lead)
         }
@@ -135,7 +150,7 @@ object StoryBuilder {
         if (Topic.HISTORIA in topics) {
             val text = buildString {
                 val s = sectionText(Topic.HISTORIA)
-                if (s.isNotBlank()) append("Lite historia: ").append(s)
+                if (s.isNotBlank()) append(heading("Lite historia: ", "Vi tar en titt i historieböckerna! ")).append(s)
                 val hist = events.filterNot { isSportEvent(it) }.take(listN)
                 if (hist.isNotEmpty()) {
                     if (isNotEmpty()) append(' ')
@@ -149,7 +164,7 @@ object StoryBuilder {
         if (Topic.SPORT in topics) {
             val text = buildString {
                 val s = sectionText(Topic.SPORT)
-                if (s.isNotBlank()) append("Om sporten: ").append(s)
+                if (s.isNotBlank()) append(heading("Om sporten: ", "Och så till sporten, det här är riktigt intressant! ")).append(s)
                 if (clubs.isNotEmpty()) {
                     if (isNotEmpty()) append(' ')
                     append("Kända klubbar här är ${listJoin(clubs.take(listN + 1))}.")
@@ -162,7 +177,7 @@ object StoryBuilder {
                 val athletes = people.filter { isAthlete(it) }.take(listN + 1)
                 if (athletes.isNotEmpty()) {
                     if (isNotEmpty()) append(' ')
-                    append("Härifrån kommer idrottare som ${listJoin(athletes.map { personPhrase(it) })}.")
+                    append(heading("Härifrån kommer idrottare som ", "Och vilka idrottare härifrån! Vi har ") + "${listJoin(athletes.map { personPhrase(it) })}.")
                 }
             }
             if (text.isNotBlank()) segments += StorySegment(Topic.SPORT, text)
@@ -185,7 +200,7 @@ object StoryBuilder {
         if (Topic.MAT in topics) {
             val text = buildString {
                 val s = sectionText(Topic.MAT)
-                if (s.isNotBlank()) append("Om matkulturen: ").append(s)
+                if (s.isNotBlank()) append(heading("Om matkulturen: ", "Nu blir det mat, och här bjuds det på godsaker! ")).append(s)
                 if (foods.isNotEmpty()) {
                     if (isNotEmpty()) append(' ')
                     append("Lokala specialiteter härifrån är ${listJoin(foods)}.")
@@ -198,7 +213,7 @@ object StoryBuilder {
             val text = buildString {
                 val musicians = people.filter { isMusician(it) }.take(listN + 1)
                 if (musicians.isNotEmpty()) {
-                    append("Musik: härifrån kommer ")
+                    append(heading("Musik: härifrån kommer ", "Och musiken, mina vänner! Härifrån kommer "))
                     append(listJoin(musicians.map { personPhrase(it) })).append('.')
                 }
                 val s = sectionText(Topic.MUSIK)
