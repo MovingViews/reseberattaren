@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,10 +22,21 @@ jobs:
       - name: Bygg
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
-        run: ./gradlew --no-daemon assembleDebug assembleRelease
+        run: ./gradlew --no-daemon assembleRelease
+      - name: Döp om APK
+        run: cp app/build/outputs/apk/release/app-release.apk Reseberattaren.apk
       - uses: actions/upload-artifact@v4
         with:
           name: reseberattaren-apk
-          path: |
-            app/build/outputs/apk/debug/*.apk
-            app/build/outputs/apk/release/*.apk
+          path: Reseberattaren.apk
+      # Lägger senaste APK:n under Releases så att den lätt kan laddas ner till mobilen.
+      - name: Publicera senaste version
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: senaste
+          name: Reseberättaren (senaste)
+          body: Senaste bygget från main. Ladda ner Reseberattaren.apk på mobilen och installera.
+          prerelease: false
+          make_latest: true
+          files: Reseberattaren.apk
