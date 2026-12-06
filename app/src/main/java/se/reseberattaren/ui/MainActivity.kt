@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import se.reseberattaren.ReseApp
 import se.reseberattaren.Settings
@@ -170,6 +171,8 @@ fun MainScreen(narrator: Narrator) {
                     }
                 }
             }
+
+            item { NearbyCard(narrator) }
 
             item { RouteCard() }
 
@@ -311,6 +314,100 @@ fun SettingsCard(narrator: Narrator, voices: List<se.reseberattaren.service.Voic
                     "Fler svenska röster kan laddas ner via Fler röster. Röstläget gör vilken röst som helst mörkare eller ljusare.",
                 style = MaterialTheme.typography.bodySmall,
             )
+        }
+    }
+}
+
+/** Hämtar senaste kända position (GPS i första hand) utan att starta resan. */
+@android.annotation.SuppressLint("MissingPermission")
+private fun lastKnownLocation(context: android.content.Context): android.location.Location? {
+    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED
+    if (!granted) return null
+    val lm = context.getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager
+    return lm.getProviders(true)
+        .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+        .maxByOrNull { it.time }
+}
+
+@Composable
+fun NearbyCard(narrator: Narrator) {
+    val context = LocalContext.current
+    val state by TravelState.state.collectAsStateWithLifecycle()
+    val settings by Settings.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+
+    fun scan() {
+        val gps = state.gps
+        val (lat, lon) = when {
+            gps != null -> gps.lat to gps.lon
+            else -> lastKnownLocation(context)?.let { it.latitude to it.longitude }
+        } ?: run {
+            TravelState.setStatus("Ingen position ännu. Tryck på Starta resan så att GPS:en får en position.")
+            return
+        }
+        TravelState.setNearbyLoading(true)
+        scope.launch {
+            try {
+                val placesJob = async { Wikidata.nearbyPlaces(lat, lon, 15.0, limit = 15) }
+                val sightsJob = async { runCatching { Wikidata.nearbySights(lat, lon, 20.0, limit = 12) }.getOrDefault(emptyList()) }
+                val all = (placesJob.await() + sightsJob.await()).distinctBy { it.id }.map { p ->
+                    if (p.lat == null || p.lon == null) p else {
+                        val res = FloatArray(1)
+                        android.location.Location.distanceBetween(lat, lon, p.lat, p.lon, res)
+                        p.copy(distanceKm = res[0] / 1000.0)
+                    }
+                }.sortedBy { it.distanceKm ?: Double.MAX_VALUE }
+                TravelState.setNearby(all)
+                if (all.isEmpty()) TravelState.setStatus("Hittade inget i närheten.")
+            } catch (e: Exception) {
+                TravelState.setNearbyLoading(false)
+                TravelState.setStatus("Kunde inte söka i närheten: ${e.message}")
+            }
+        }
+    }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("I närheten", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                OutlinedButton(enabled = !state.nearbyLoading, onClick = { scan() }) {
+                    Text(if (state.nearbyLoading) "Söker…" else "Vad finns här?")
+                }
+            }
+            if (state.nearby.isEmpty()) {
+                Text("Orter och sevärdheter inom ett par mil visas här. Tryck på en för att höra om den.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            state.nearby.take(15).forEach { p ->
+                val kind = if (p.isSight) (p.description ?: "sevärdhet") else "ort"
+                val dist = p.distanceKm?.let { String.format(Locale("sv"), "%.1f km", it) } ?: ""
+                TextButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        scope.launch {
+                            try {
+                                TravelState.setStatus("Hämtar fakta om ${p.name}…")
+                                val story = StoryBuilder.build(p, settings.topics, settings.detailed)
+                                TravelState.addStory(story)
+                                TravelState.setStatus("Berättar om ${p.name}.")
+                                narrator.stop()
+                                narrator.speak(story.fullText)
+                            } catch (e: Exception) {
+                                TravelState.setStatus("Kunde inte hämta information: ${e.message}")
+                            }
+                        }
+                    },
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(p.name, style = MaterialTheme.typography.bodyLarge)
+                        Text(kind, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    }
+                    Text(dist, style = MaterialTheme.typography.bodySmall)
+                }
+            }
         }
     }
 }

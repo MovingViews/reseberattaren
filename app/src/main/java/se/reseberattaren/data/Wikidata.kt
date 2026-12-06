@@ -20,6 +20,14 @@ object Wikidata {
         }
     }
 
+    /** Typer av orter: bebyggelse, stad, tätort, småort, by m.m. */
+    private const val SETTLEMENT_CLASSES =
+        "wd:Q486972 wd:Q515 wd:Q3957 wd:Q532 wd:Q12813115 wd:Q14839548 wd:Q1549591 wd:Q5119 wd:Q5084 wd:Q1093829"
+
+    /** Sådant som inte ska räknas som sevärdheter (orter, kommuner, län, socknar, vägar m.m.). */
+    private const val NOT_SIGHT_CLASSES = SETTLEMENT_CLASSES +
+        " wd:Q127448 wd:Q200547 wd:Q1523821 wd:Q34442 wd:Q79007 wd:Q10354598 wd:Q193556 wd:Q123705 wd:Q55488"
+
     private fun qid(uri: String) = uri.substringAfterLast('/')
 
     private fun titleFromArticleUrl(url: String?): String? =
@@ -46,13 +54,52 @@ object Wikidata {
                                 wikibase:radius "${fmt(radiusKm)}" ;
                                 wikibase:distance ?dist .
               }
-              ?place wdt:P31/wdt:P279* wd:Q486972 .
+              VALUES ?cls { $SETTLEMENT_CLASSES }
+              ?place wdt:P31 ?cls .
               ?article schema:about ?place ; schema:isPartOf $SV_WIKI .
               OPTIONAL { ?place wdt:P1082 ?pop . }
               SERVICE wikibase:label { bd:serviceParam wikibase:language "sv,en" . }
             } ORDER BY ?dist LIMIT ${limit * 3}
         """.trimIndent()
         return toPlaces(sparql(q)).take(limit)
+    }
+
+    /**
+     * Sevärdheter och andra kända platser i närheten (slott, kyrkor, museer,
+     * sjöar, slagfält, arenor …), de mest kända först.
+     */
+    suspend fun nearbySights(lat: Double, lon: Double, radiusKm: Double, limit: Int = 10): List<Place> {
+        val q = """
+            SELECT ?place ?placeLabel ?loc ?dist ?n ?article ?desc WHERE {
+              SERVICE wikibase:around {
+                ?place wdt:P625 ?loc .
+                bd:serviceParam wikibase:center "Point(${fmt(lon)} ${fmt(lat)})"^^geo:wktLiteral ;
+                                wikibase:radius "${fmt(radiusKm)}" ;
+                                wikibase:distance ?dist .
+              }
+              ?place wikibase:sitelinks ?n .
+              FILTER(?n >= 2)
+              ?article schema:about ?place ; schema:isPartOf $SV_WIKI .
+              FILTER NOT EXISTS { VALUES ?bad { $NOT_SIGHT_CLASSES } ?place wdt:P31 ?bad . }
+              OPTIONAL { ?place schema:description ?desc . FILTER(LANG(?desc) = "sv") }
+              SERVICE wikibase:label { bd:serviceParam wikibase:language "sv,en" . }
+            } ORDER BY DESC(?n) LIMIT ${limit * 2}
+        """.trimIndent()
+        return sparql(q).groupBy { qid(it.getValue("place")) }.map { (id, g) ->
+            val r = g.first()
+            val point = parsePoint(r["loc"])
+            Place(
+                id = id,
+                name = r["placeLabel"] ?: id,
+                lat = point?.first,
+                lon = point?.second,
+                population = null,
+                distanceKm = r["dist"]?.toDoubleOrNull(),
+                articleTitle = titleFromArticleUrl(r["article"]),
+                isSight = true,
+                description = r["desc"],
+            )
+        }.filterNot { it.name.matches(Regex("Q\\d+")) }.take(limit)
     }
 
     /** Söker en ort på namn (för provläge hemifrån). */

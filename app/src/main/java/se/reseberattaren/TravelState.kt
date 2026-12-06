@@ -20,6 +20,8 @@ data class TravelUiState(
     val gps: GpsInfo? = null,
     val stories: List<Story> = emptyList(),
     val speaking: Boolean = false,
+    val nearby: List<se.reseberattaren.data.Place> = emptyList(),
+    val nearbyLoading: Boolean = false,
 )
 
 /** Delat tillstånd mellan förgrundstjänsten och gränssnittet. */
@@ -31,6 +33,9 @@ object TravelState {
     fun setStatus(status: String) = _state.update { it.copy(status = status) }
     fun setGps(gps: GpsInfo) = _state.update { it.copy(gps = gps) }
     fun setSpeaking(speaking: Boolean) = _state.update { it.copy(speaking = speaking) }
+    fun setNearby(places: List<se.reseberattaren.data.Place>) =
+        _state.update { it.copy(nearby = places, nearbyLoading = false) }
+    fun setNearbyLoading(loading: Boolean) = _state.update { it.copy(nearbyLoading = loading) }
     fun addStory(story: Story) = _state.update {
         it.copy(stories = (listOf(story) + it.stories.filterNot { s -> s.place.id == story.place.id }).take(50))
     }

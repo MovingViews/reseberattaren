@@ -80,7 +80,27 @@ object StoryBuilder {
     private suspend fun <T> safe(block: suspend () -> T): T? =
         try { block() } catch (e: Exception) { null }
 
-    suspend fun build(place: Place, topics: Set<Topic>, detailed: Boolean): Story = coroutineScope {
+    /** Kort berättelse om en sevärdhet: ingress och ev. historik. */
+    private suspend fun buildSight(place: Place, detailed: Boolean): Story {
+        val article = place.articleTitle?.let { safe { Wikipedia.article(it) } }
+        val segments = mutableListOf<StorySegment>()
+        val intro = buildString {
+            append("I närheten finns ${place.name}")
+            if (!place.description.isNullOrBlank()) append(", ${place.description}")
+            append('.')
+            val lead = article?.lead?.let { sentences(it, if (detailed) 4 else 3) }.orEmpty()
+            if (lead.isNotBlank()) append(' ').append(lead)
+        }
+        segments += StorySegment(null, intro)
+        val hist = article?.sections?.firstOrNull { "histori" in it.title.lowercase() && it.text.length > 40 }
+        if (hist != null) segments += StorySegment(Topic.HISTORIA, sentences(hist.text, if (detailed) 4 else 2))
+        return Story(place, segments)
+    }
+
+    suspend fun build(place: Place, topics: Set<Topic>, detailed: Boolean): Story =
+        if (place.isSight) buildSight(place, detailed) else buildPlace(place, topics, detailed)
+
+    private suspend fun buildPlace(place: Place, topics: Set<Topic>, detailed: Boolean): Story = coroutineScope {
         val articleJob = async { place.articleTitle?.let { safe { Wikipedia.article(it) } } }
         val needPeople = Topic.PERSONER in topics || Topic.MUSIK in topics || Topic.SPORT in topics
         val needEvents = Topic.HISTORIA in topics || Topic.SPORT in topics

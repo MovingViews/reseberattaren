@@ -199,18 +199,30 @@ class TravelService : Service(), LocationListener {
                 val (lat, lon) = if (location.hasBearing() && speedMs > 3f) {
                     project(location.latitude, location.longitude, location.bearing.toDouble(), min(speedMs * 45.0, 1500.0))
                 } else location.latitude to location.longitude
-                // Större sökradie i högre fart.
-                val radiusKm = max(2.0, min(8.0, 2.0 + speedMs * 3.6 / 25.0))
+                // Sök brett: börja med 5–15 km beroende på fart och vidga till 30 km vid behov.
+                val baseKm = max(5.0, min(15.0, 5.0 + speedMs * 3.6 / 10.0))
+                val radii = listOf(baseKm, baseKm * 2, 30.0).map { min(it, 30.0) }.distinct()
                 TravelState.setStatus("Letar efter orter i närheten…")
-                val candidates = try {
-                    Wikidata.nearbyPlaces(lat, lon, radiusKm)
-                } catch (e: Exception) {
-                    // Utan nät: använd orter från en planerad rutt om sådana finns.
-                    nearbyFromRoute(location) ?: throw e
+                var place: Place? = null
+                var found: List<Place> = emptyList()
+                for (r in radii) {
+                    found = try {
+                        Wikidata.nearbyPlaces(lat, lon, r, limit = 25)
+                    } catch (e: Exception) {
+                        // Utan nät: använd orter från en planerad rutt om sådana finns.
+                        nearbyFromRoute(location) ?: throw e
+                    }
+                    place = pick(found, force)
+                    if (place != null) break
                 }
-                val place = pick(candidates, force)
+                // Inga nya orter? Berätta om en sevärdhet i närheten i stället.
+                val sights = if (place == null || force) {
+                    try { Wikidata.nearbySights(lat, lon, baseKm * 2) } catch (e: Exception) { emptyList() }
+                } else emptyList()
+                if (place == null) place = sights.firstOrNull { it.id !in visited }
+                TravelState.setNearby(withDistance(location, found + sights))
                 if (place == null) {
-                    TravelState.setStatus("Inga nya orter i närheten just nu.")
+                    TravelState.setStatus("Inget nytt inom 30 km just nu. Fortsätter att lyssna på GPS:en.")
                     return@launch
                 }
                 visited += place.id
@@ -232,6 +244,15 @@ class TravelService : Service(), LocationListener {
         }
     }
 
+    /** Räknar om avståndet från där man faktiskt är och sorterar närmast först. */
+    private fun withDistance(location: Location, places: List<Place>): List<Place> =
+        places.distinctBy { it.id }.map { p ->
+            if (p.lat == null || p.lon == null) return@map p
+            val res = FloatArray(1)
+            Location.distanceBetween(location.latitude, location.longitude, p.lat, p.lon, res)
+            p.copy(distanceKm = res[0] / 1000.0)
+        }.sortedBy { it.distanceKm ?: Double.MAX_VALUE }
+
     private fun nearbyFromRoute(location: Location): List<Place>? {
         val places = RoutePlanner.route.value?.places ?: return null
         return places.mapNotNull { p ->
@@ -248,6 +269,7 @@ class TravelService : Service(), LocationListener {
         val small = Settings.current.includeSmallPlaces
         return candidates
             .filter { force || it.id !in visited }
+            .filter { !it.isSight }
             .filter { small || (it.population ?: 0L) >= 1000L }
             .minByOrNull { p ->
                 val d = p.distanceKm ?: 0.0

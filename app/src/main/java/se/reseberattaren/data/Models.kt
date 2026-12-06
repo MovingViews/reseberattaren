@@ -16,6 +16,8 @@ data class Place(
     val population: Long?,
     val distanceKm: Double?,
     val articleTitle: String?, // svensk Wikipedia-artikel
+    val isSight: Boolean = false,      // sevärdhet/plats i stället för ort
+    val description: String? = null,   // kort beskrivning från Wikidata
 ) {
     val wikipediaUrl: String?
         get() = articleTitle?.let { "https://sv.wikipedia.org/wiki/" + it.replace(' ', '_') }
