@@ -55,7 +55,8 @@ object StoryBuilder {
             Topic.MUSIK -> "musik" in t
             Topic.FORETAG -> listOf("näringsliv", "ekonomi", "industri", "företag", "handel").any { it in t }
             Topic.GEOGRAFI -> listOf("geografi", "natur", "läge", "landskap").any { it in t }
-            Topic.ALLMANT, Topic.SEVARDHETER, Topic.HANDELSER, Topic.BYGGNADER -> false
+            Topic.ALLMANT, Topic.SEVARDHETER, Topic.HANDELSER, Topic.BYGGNADER,
+            Topic.RESTAURANGER, Topic.AKTIVITETER -> false
         }
     }
 
@@ -179,6 +180,17 @@ object StoryBuilder {
         val buildingsJob = async {
             if (on(Topic.BYGGNADER) && place.lat != null && place.lon != null) {
                 safe { Wikidata.historicBuildings(place.lat, place.lon) }
+            } else null
+        }
+
+        val restaurantsJob = async {
+            if (on(Topic.RESTAURANGER) && place.lat != null && place.lon != null) {
+                safe { OpenStreetMap.restaurants(place.lat, place.lon, limit = n(lvl(Topic.RESTAURANGER), 3, 6)) }
+            } else null
+        }
+        val activitiesJob = async {
+            if (on(Topic.AKTIVITETER) && place.lat != null && place.lon != null) {
+                safe { OpenStreetMap.activities(place.lat, place.lon, limit = n(lvl(Topic.AKTIVITETER), 3, 6)) }
             } else null
         }
 
@@ -353,6 +365,30 @@ object StoryBuilder {
                 }
             }
             if (text.isNotBlank()) segments += StorySegment(Topic.MUSIK, text)
+        }
+
+        fun poiPhrase(p: Poi) = if (p.kind != null) "${p.name}, ${p.kind}" else p.name
+
+        if (on(Topic.RESTAURANGER)) {
+            val list = restaurantsJob.await().orEmpty()
+            if (list.isNotEmpty()) {
+                segments += StorySegment(
+                    Topic.RESTAURANGER,
+                    heading("Vill du äta här finns till exempel ", "Och är man hungrig, då rekommenderas ") +
+                        listJoin(list.map { poiPhrase(it) }) + ".",
+                )
+            }
+        }
+
+        if (on(Topic.AKTIVITETER)) {
+            val list = activitiesJob.await().orEmpty()
+            if (list.isNotEmpty()) {
+                segments += StorySegment(
+                    Topic.AKTIVITETER,
+                    heading("Att göra i närheten: ", "Och vill man hitta på något, här finns ") +
+                        listJoin(list.map { poiPhrase(it) }) + ".",
+                )
+            }
         }
 
         Story(place, segments)

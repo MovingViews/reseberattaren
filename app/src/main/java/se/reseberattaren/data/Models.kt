@@ -11,6 +11,8 @@ enum class Topic(val label: String) {
     FORETAG("Företag & näringsliv"),
     MAT("Matkultur"),
     MUSIK("Musik"),
+    RESTAURANGER("Restauranger"),
+    AKTIVITETER("Aktiviteter"),
     SEVARDHETER("Sevärdheter"),
 }
 
