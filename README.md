@@ -35,6 +35,15 @@ du åker.
 
 Ingen API-nyckel behövs.
 
+## Webbversion för iPhone
+
+Mappen `web/` innehåller en webbversion med samma funktioner, som fungerar i Safari
+på iPhone och kan läggas på hemskärmen (Dela → Lägg till på hemskärmen). Den
+publiceras med GitHub Pages via `.github/workflows/pages.yml`.
+
+Begränsning: på iPhone måste skärmen vara tänd och Safari öppen under resan
+(appen håller skärmen tänd själv), eftersom webbsidor inte får använda GPS i bakgrunden.
+
 ## Bygga
 
 Kräver Android Studio (Ladybug eller nyare) eller JDK 17 + Android SDK 35.
