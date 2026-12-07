@@ -63,6 +63,7 @@ import kotlinx.coroutines.launch
 import se.reseberattaren.ReseApp
 import se.reseberattaren.Settings
 import se.reseberattaren.TravelState
+import se.reseberattaren.data.Level
 import se.reseberattaren.data.RoutePlanner
 import se.reseberattaren.data.Story
 import se.reseberattaren.data.StoryBuilder
@@ -205,7 +206,7 @@ fun MainScreen(narrator: Narrator) {
                                                 return@launch
                                             }
                                             TravelState.setStatus("Hämtar fakta om ${place.name}…")
-                                            val story = StoryBuilder.build(place, settings.topics, settings.detailed)
+                                            val story = StoryBuilder.build(place)
                                             TravelState.addStory(story)
                                             TravelState.setStatus("Berättar om ${place.name}.")
                                             narrator.stop()
@@ -246,7 +247,6 @@ fun SettingsCard(narrator: Narrator, voices: List<se.reseberattaren.service.Voic
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SwitchRow("Utförliga berättelser", settings.detailed) { v -> Settings.update { it.copy(detailed = v) } }
             SwitchRow("Ta med små orter och byar", settings.includeSmallPlaces) { v ->
                 Settings.update { it.copy(includeSmallPlaces = v) }
             }
@@ -337,24 +337,40 @@ private fun lastKnownLocation(context: android.content.Context): android.locatio
 @Composable
 fun TopicsCard() {
     val settings by Settings.state.collectAsStateWithLifecycle()
+    var expanded by remember { mutableStateOf(true) }
+    fun setAll(level: Level) = Settings.update { s -> s.copy(levels = Topic.entries.associateWith { level }) }
+
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Vad vill du höra om?", fontWeight = FontWeight.Bold)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Topic.entries.forEach { topic ->
-                    FilterChip(
-                        selected = topic in settings.topics,
-                        onClick = {
-                            Settings.update {
-                                it.copy(topics = if (topic in it.topics) it.topics - topic else it.topics + topic)
-                            }
-                        },
-                        label = { Text(topic.label) },
-                    )
-                }
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Vad vill du höra om?", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Dölj" else "Visa") }
             }
-            Text("Tryck för att slå av eller på. Ortens namn sägs alltid.",
-                style = MaterialTheme.typography.bodySmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { setAll(Level.AV) }) { Text("Bara ortnamn") }
+                OutlinedButton(onClick = { setAll(Level.KORT) }) { Text("Kort om allt") }
+                OutlinedButton(onClick = { setAll(Level.MER) }) { Text("Utförligt om allt") }
+            }
+            if (expanded) {
+                Topic.entries.forEach { topic ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(topic.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Level.entries.forEach { level ->
+                            FilterChip(
+                                selected = settings.level(topic) == level,
+                                onClick = { Settings.update { s -> s.copy(levels = s.levels + (topic to level)) } },
+                                label = { Text(level.label) },
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
+                        }
+                    }
+                }
+                Text(
+                    "Ortens namn sägs alltid. Står Om orten på Av sägs bara namnet, och kommunen när du kommer in i en ny. " +
+                        "Kommun och län upprepas inte så länge du är kvar i samma område.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
     }
 }
@@ -417,7 +433,7 @@ fun NearbyCard(narrator: Narrator) {
                         scope.launch {
                             try {
                                 TravelState.setStatus("Hämtar fakta om ${p.name}…")
-                                val story = StoryBuilder.build(p, settings.topics, settings.detailed)
+                                val story = StoryBuilder.build(p)
                                 TravelState.addStory(story)
                                 TravelState.setStatus("Berättar om ${p.name}.")
                                 narrator.stop()
@@ -477,7 +493,7 @@ fun RouteCard() {
                         error = null
                         job = scope.launch {
                             try {
-                                RoutePlanner.plan(from.trim(), to.trim(), settings.topics, settings.detailed)
+                                RoutePlanner.plan(from.trim(), to.trim())
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e
                             } catch (e: Exception) {

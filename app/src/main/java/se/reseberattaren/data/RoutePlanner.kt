@@ -40,7 +40,7 @@ object RoutePlanner {
         synchronized(storyCache) { storyCache.clear() }
     }
 
-    suspend fun plan(fromName: String, toName: String, topics: Set<Topic>, detailed: Boolean) {
+    suspend fun plan(fromName: String, toName: String) {
         clear()
         val from = Wikidata.searchPlace(fromName) ?: throw IllegalArgumentException("Hittade inte orten \"$fromName\".")
         val to = Wikidata.searchPlace(toName) ?: throw IllegalArgumentException("Hittade inte orten \"$toName\".")
@@ -81,10 +81,11 @@ object RoutePlanner {
         }
         _route.update { it?.copy(done = true) }
 
-        // Förhämta berättelser i körordning.
+        // Förhämta berättelser i körordning, med eget minne för kommun/län.
+        val memory = StoryBuilder.RegionMemory()
         for (p in found.values) {
             if (_route.value == null) return
-            val story = try { StoryBuilder.build(p, topics, detailed) } catch (e: Exception) { null }
+            val story = try { StoryBuilder.build(p, memory = memory) } catch (e: Exception) { null }
             if (story != null) synchronized(storyCache) { storyCache[p.id] = story }
         }
     }

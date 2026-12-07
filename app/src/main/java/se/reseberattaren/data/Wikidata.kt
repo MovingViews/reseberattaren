@@ -192,6 +192,63 @@ object Wikidata {
             .take(limit)
     }
 
+    /** Kommun och län (eller motsvarande) som orten ligger i. */
+    suspend fun region(placeId: String): Region {
+        val q = """
+            SELECT ?aLabel ?bLabel WHERE {
+              wd:$placeId wdt:P131 ?a .
+              OPTIONAL { ?a wdt:P131 ?b . }
+              SERVICE wikibase:label { bd:serviceParam wikibase:language "sv" . }
+            } LIMIT 1
+        """.trimIndent()
+        val r = sparql(q).firstOrNull() ?: return Region(emptyList())
+        return Region(listOfNotNull(r["aLabel"], r["bLabel"]).filterNot { it.matches(Regex("Q\\d+")) })
+    }
+
+    /** Geografi: vatten orten ligger vid och höjd över havet. */
+    suspend fun geography(placeId: String): Pair<List<String>, Int?> {
+        val q = """
+            SELECT ?wLabel ?elev WHERE {
+              OPTIONAL { wd:$placeId wdt:P206 ?w . }
+              OPTIONAL { wd:$placeId wdt:P2044 ?elev . }
+              SERVICE wikibase:label { bd:serviceParam wikibase:language "sv" . }
+            } LIMIT 10
+        """.trimIndent()
+        val rows = sparql(q)
+        val waters = rows.mapNotNull { it["wLabel"] }.filterNot { it.matches(Regex("Q\\d+")) }.distinct()
+        val elev = rows.firstNotNullOfOrNull { it["elev"]?.toDoubleOrNull() }?.toInt()
+        return waters to elev
+    }
+
+    /**
+     * Historiska byggnader nära orten: kulturmärkta byggnader, kyrkor, slott,
+     * herrgårdar, borgar, ruiner, väderkvarnar, fyrar, runstenar …
+     */
+    suspend fun historicBuildings(lat: Double, lon: Double, radiusKm: Double = 3.0, limit: Int = 6): List<Person> {
+        val q = """
+            SELECT ?b ?bLabel ?desc ?n WHERE {
+              SERVICE wikibase:around {
+                ?b wdt:P625 ?loc .
+                bd:serviceParam wikibase:center "Point(${fmt(lon)} ${fmt(lat)})"^^geo:wktLiteral ;
+                                wikibase:radius "${fmt(radiusKm)}" .
+              }
+              { ?b wdt:P1435 ?h . } UNION {
+                VALUES ?cls { wd:Q16970 wd:Q23413 wd:Q879050 wd:Q57821 wd:Q16560 wd:Q39715 wd:Q38720
+                              wd:Q109607 wd:Q193475 wd:Q108325 wd:Q44613 wd:Q2977 wd:Q1088552 }
+                ?b wdt:P31 ?cls .
+              }
+              ?b wikibase:sitelinks ?n .
+              OPTIONAL { ?b schema:description ?desc . FILTER(LANG(?desc) = "sv") }
+              SERVICE wikibase:label { bd:serviceParam wikibase:language "sv" . }
+            } ORDER BY DESC(?n) LIMIT ${limit * 3}
+        """.trimIndent()
+        return sparql(q).map {
+            Person(qid(it.getValue("b")), it["bLabel"] ?: "", it["desc"], it["n"]?.toIntOrNull() ?: 0)
+        }.filter { it.name.isNotBlank() && !it.name.matches(Regex("Q\\d+")) }
+            .distinctBy { it.id }
+            .take(limit)
+    }
+
     /** Kända företag med huvudkontor på orten eller som grundades där. */
     suspend fun companies(placeId: String, limit: Int = 6): List<Person> {
         val q = """

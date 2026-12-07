@@ -2,13 +2,28 @@ package se.reseberattaren.data
 
 enum class Topic(val label: String) {
     ALLMANT("Om orten"),
+    GEOGRAFI("Geografi"),
     HISTORIA("Historia"),
+    HANDELSER("Historiska händelser"),
+    BYGGNADER("Historiska byggnader"),
     SPORT("Sport"),
     PERSONER("Personligheter"),
     FORETAG("Företag & näringsliv"),
     MAT("Matkultur"),
     MUSIK("Musik"),
     SEVARDHETER("Sevärdheter"),
+}
+
+/** Hur mycket som ska berättas inom en kategori. */
+enum class Level(val label: String) {
+    AV("Av"),
+    KORT("Kort"),
+    MER("Utförligt"),
+}
+
+/** Region (kommun, län) som orten ligger i. */
+data class Region(val labels: List<String>) {
+    val key: String? get() = labels.firstOrNull()
 }
 
 data class Place(

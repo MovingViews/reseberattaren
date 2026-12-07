@@ -117,6 +117,7 @@ class TravelService : Service(), LocationListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0,
         )
         visited.clear()
+        StoryBuilder.travelMemory.last = null
         TravelState.setRunning(true)
         TravelState.setStatus("Väntar på GPS-position…")
         try {
@@ -234,7 +235,7 @@ class TravelService : Service(), LocationListener {
                 val settings = Settings.current
                 // Använd förhämtad berättelse från planerad rutt om den finns.
                 val story = RoutePlanner.cachedStory(place.id)?.copy(place = place, createdAt = System.currentTimeMillis())
-                    ?: StoryBuilder.build(place, settings.topics, settings.detailed)
+                    ?: StoryBuilder.build(place, settings)
                 TravelState.addStory(story)
                 TravelState.setStatus("Berättar om ${place.name}.")
                 narrator.speak(story.fullText)
