@@ -4,6 +4,7 @@ import se.reseberattaren.AppSettings
 
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlin.math.min
 
 /**
  * Bygger ett talat "livereferat" om en ort utifrån Wikipedia och Wikidata.
@@ -190,7 +191,21 @@ object StoryBuilder {
         }
         val activitiesJob = async {
             if (on(Topic.AKTIVITETER) && place.lat != null && place.lon != null) {
-                safe { OpenStreetMap.activities(place.lat, place.lon, limit = n(lvl(Topic.AKTIVITETER), 3, 6)) }
+                // Bredare sökning i hög fart (motorväg) och kring större städer.
+                val speed = se.reseberattaren.TravelState.state.value.gps?.speedKmh ?: 0f
+                val pop = place.population ?: 0L
+                var wideKm = 10
+                if (speed > 70f) wideKm += 15
+                if (pop > 20_000) wideKm += 5
+                if (pop > 100_000) wideKm += 10
+                safe {
+                    OpenStreetMap.activities(
+                        place.lat, place.lon,
+                        radiusM = 10_000,
+                        wideRadiusM = min(wideKm, 40) * 1000,
+                        limit = n(lvl(Topic.AKTIVITETER), 3, 6),
+                    )
+                }
             } else null
         }
 
@@ -367,7 +382,12 @@ object StoryBuilder {
             if (text.isNotBlank()) segments += StorySegment(Topic.MUSIK, text)
         }
 
-        fun poiPhrase(p: Poi) = if (p.kind != null) "${p.name}, ${p.kind}" else p.name
+        fun poiPhrase(p: Poi) = buildString {
+            append(p.name)
+            if (p.kind != null) append(", ${p.kind}")
+            val d = p.distanceKm
+            if (d != null && d >= 3) append(", cirka ${Math.round(d)} kilometer bort")
+        }
 
         if (on(Topic.RESTAURANGER)) {
             val list = restaurantsJob.await().orEmpty()

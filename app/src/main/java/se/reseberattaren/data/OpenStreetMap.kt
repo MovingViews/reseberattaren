@@ -4,7 +4,7 @@ import org.json.JSONObject
 import java.util.Locale
 
 /** En restaurang eller aktivitet från OpenStreetMap. */
-data class Poi(val name: String, val kind: String?, val score: Int)
+data class Poi(val name: String, val kind: String?, val score: Int, val distanceKm: Double? = null)
 
 /**
  * Restauranger och aktiviteter via OpenStreetMaps Overpass-API (gratis, ingen nyckel).
@@ -51,6 +51,15 @@ object OpenStreetMap {
         return s
     }
 
+    private fun distKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val r = 6371.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val h = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2)
+        return 2 * r * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h))
+    }
+
     suspend fun restaurants(lat: Double, lon: Double, radiusM: Int = 2500, limit: Int = 5): List<Poi> {
         val ll = String.format(Locale.US, "%.5f,%.5f", lat, lon)
         val ql = """
@@ -66,23 +75,40 @@ object OpenStreetMap {
         }.distinctBy { it.name }.sortedByDescending { it.score }.take(limit)
     }
 
-    suspend fun activities(lat: Double, lon: Double, radiusM: Int = 10_000, limit: Int = 5): List<Poi> {
+    /**
+     * Aktiviteter. Allt inom [radiusM] tas med, och dessutom kända besöksmål
+     * (med egen Wikipedia/Wikidata-sida) inom det större [wideRadiusM], så att
+     * t.ex. en populär djurpark i staden nämns även när man kör förbi på motorvägen.
+     */
+    suspend fun activities(
+        lat: Double, lon: Double, radiusM: Int = 10_000, wideRadiusM: Int = radiusM, limit: Int = 5,
+    ): List<Poi> {
         val ll = String.format(Locale.US, "%.5f,%.5f", lat, lon)
+        val tourism = "[\"tourism\"~\"^(attraction|museum|theme_park|zoo|aquarium|gallery|camp_site)$\"]"
+        val leisure = "[\"leisure\"~\"^(water_park|golf_course|nature_reserve|beach_resort|ice_rink|swimming_area)$\"]"
+        val wide = if (wideRadiusM > radiusM) """
+              nwr(around:$wideRadiusM,$ll)$tourism["name"]["wikidata"];
+              nwr(around:$wideRadiusM,$ll)$leisure["name"]["wikidata"];
+        """ else ""
         val ql = """
             [out:json][timeout:25];
             (
-              nwr(around:$radiusM,$ll)["tourism"~"^(attraction|museum|theme_park|zoo|aquarium|gallery|camp_site)$"]["name"];
-              nwr(around:$radiusM,$ll)["leisure"~"^(water_park|golf_course|nature_reserve|beach_resort|ice_rink|swimming_area)$"]["name"];
+              nwr(around:$radiusM,$ll)$tourism["name"];
+              nwr(around:$radiusM,$ll)$leisure["name"];
               nwr(around:$radiusM,$ll)["landuse"="winter_sports"]["name"];
+              $wide
             );
-            out tags 150;
+            out tags center 200;
         """.trimIndent()
         return query(ql).mapNotNull { el ->
             val tags = el.optJSONObject("tags") ?: return@mapNotNull null
             val name = tags.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val type = tags.optString("tourism").ifBlank { tags.optString("leisure") }
                 .ifBlank { if (tags.optString("landuse") == "winter_sports") "ski" else "" }
-            Poi(name, activityKinds[type], score(tags))
+            val pLat = el.optDouble("lat").takeIf { !it.isNaN() } ?: el.optJSONObject("center")?.optDouble("lat")
+            val pLon = el.optDouble("lon").takeIf { !it.isNaN() } ?: el.optJSONObject("center")?.optDouble("lon")
+            val dist = if (pLat != null && pLon != null) distKm(lat, lon, pLat, pLon) else null
+            Poi(name, activityKinds[type], score(tags), dist)
         }.distinctBy { it.name }.sortedByDescending { it.score }.take(limit)
     }
 }
