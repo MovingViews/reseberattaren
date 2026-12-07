@@ -64,6 +64,26 @@ object Wikidata {
         return toPlaces(sparql(q)).take(limit)
     }
 
+    /** Större städer (minst [minPop] invånare) inom [radiusKm], störst först. */
+    suspend fun bigCities(lat: Double, lon: Double, radiusKm: Double = 30.0, minPop: Int = 50_000): List<Place> {
+        val q = """
+            SELECT ?place ?placeLabel ?loc ?dist ?pop ?article WHERE {
+              SERVICE wikibase:around {
+                ?place wdt:P625 ?loc .
+                bd:serviceParam wikibase:center "Point(${fmt(lon)} ${fmt(lat)})"^^geo:wktLiteral ;
+                                wikibase:radius "${fmt(radiusKm)}" ;
+                                wikibase:distance ?dist .
+              }
+              VALUES ?cls { $SETTLEMENT_CLASSES }
+              ?place wdt:P31 ?cls ; wdt:P1082 ?pop .
+              FILTER(?pop >= $minPop)
+              ?article schema:about ?place ; schema:isPartOf $SV_WIKI .
+              SERVICE wikibase:label { bd:serviceParam wikibase:language "sv,en" . }
+            } LIMIT 40
+        """.trimIndent()
+        return toPlaces(sparql(q)).sortedByDescending { it.population ?: 0L }
+    }
+
     /**
      * Sevärdheter och andra kända platser i närheten (slott, kyrkor, museer,
      * sjöar, slagfält, arenor …), de mest kända först.

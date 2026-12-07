@@ -167,6 +167,7 @@ function toPlaces(rows,sight){const g=new Map();for(const r of rows){const id=qi
 const around=(lat,lon,r)=>`SERVICE wikibase:around{?place wdt:P625 ?loc. bd:serviceParam wikibase:center "Point(${fmt(lon)} ${fmt(lat)})"^^geo:wktLiteral; wikibase:radius "${r.toFixed(2)}"; wikibase:distance ?dist.}`;
 const WD={
   nearbyPlaces:async(lat,lon,r,limit=25)=>toPlaces(await sparql(`SELECT ?place ?placeLabel ?loc ?dist ?pop ?article WHERE{${around(lat,lon,r)} VALUES ?cls{${SETTLE}} ?place wdt:P31 ?cls. ?article schema:about ?place; schema:isPartOf ${SV}. OPTIONAL{?place wdt:P1082 ?pop} SERVICE wikibase:label{bd:serviceParam wikibase:language "sv,en".}} ORDER BY ?dist LIMIT ${limit*3}`)).sort((a,b)=>a.dist-b.dist).slice(0,limit),
+  bigCities:async(lat,lon)=>toPlaces(await sparql(`SELECT ?place ?placeLabel ?loc ?dist ?pop ?article WHERE{${around(lat,lon,30)} VALUES ?cls{${SETTLE}} ?place wdt:P31 ?cls; wdt:P1082 ?pop. FILTER(?pop>=50000) ?article schema:about ?place; schema:isPartOf ${SV}. SERVICE wikibase:label{bd:serviceParam wikibase:language "sv,en".}} LIMIT 40`)).sort((a,b)=>(b.pop||0)-(a.pop||0)),
   nearbySights:async(lat,lon,r,limit=10)=>toPlaces(await sparql(`SELECT ?place ?placeLabel ?loc ?dist ?n ?article ?desc WHERE{${around(lat,lon,r)} ?place wikibase:sitelinks ?n. FILTER(?n>=2) ?article schema:about ?place; schema:isPartOf ${SV}. FILTER NOT EXISTS{VALUES ?bad{${NOTSIGHT}} ?place wdt:P31 ?bad.} OPTIONAL{?place schema:description ?desc. FILTER(LANG(?desc)="sv")} SERVICE wikibase:label{bd:serviceParam wikibase:language "sv,en".}} ORDER BY DESC(?n) LIMIT ${limit*2}`),true).slice(0,limit),
   async searchPlace(name){const j=await getJSON("https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&origin=*&type=item&limit=7&language=sv&uselang=sv&search="+encodeURIComponent(name));const ids=j.search.map(s=>s.id);if(!ids.length)return null;const ps=toPlaces(await sparql(`SELECT ?place ?placeLabel ?loc ?pop ?article WHERE{VALUES ?place{${ids.map(i=>"wd:"+i).join(" ")}} ?place wdt:P625 ?loc. ?article schema:about ?place; schema:isPartOf ${SV}. OPTIONAL{?place wdt:P1082 ?pop} SERVICE wikibase:label{bd:serviceParam wikibase:language "sv,en".}}`));for(const id of ids){const p=ps.find(x=>x.id===id);if(p)return p}return null},
   people:async id=>(await sparql(`SELECT ?p ?pLabel ?desc ?n WHERE{?p wdt:P19 wd:${id}; wikibase:sitelinks ?n. OPTIONAL{?p schema:description ?desc. FILTER(LANG(?desc)="sv")} SERVICE wikibase:label{bd:serviceParam wikibase:language "sv,en".}} ORDER BY DESC(?n) LIMIT 40`)).map(r=>({id:qid(r.p),name:r.pLabel,desc:r.desc})).filter(p=>p.name&&!isQ(p.name)),
@@ -260,6 +261,9 @@ function speak(text){if(!synth){setStatus("Den här webbläsaren kan inte läsa 
 function quiet(){synth?.cancel();speaking=0;ui()}
 
 // ---------- Resan ----------
+const cityR=p=>Math.max(6,Math.min(22,4+(p||0)/50000));
+const visitedCities=[];
+const inCity=p=>p.lat!=null&&visitedCities.some(c=>c.id!==p.id&&c.lat!=null&&distKm(p.lat,p.lon,c.lat,c.lon)<cityR(c.pop)&&(p.pop||0)<(c.pop||0)/10);
 const trip={on:false,watch:null,loc:null,speed:0,lastCheck:null,lastTime:0,busy:false,visited:new Set(),lock:null};
 const stories=[];let nearby=[];
 async function wake(){try{trip.lock=await navigator.wakeLock?.request("screen")}catch(e){}}
@@ -268,7 +272,7 @@ function project(lat,lon,brg,m){const r=6371000,b=brg*Math.PI/180;return[lat+(m*
 function startTrip(){
   if(!navigator.geolocation){setStatus("Den här webbläsaren saknar GPS-stöd.");return}
   speak(S.comm?"Och då är vi igång! Häng med nu.":"Trevlig resa! Jag berättar om orterna vi passerar.");
-  trip.on=true;trip.visited.clear();lastRegion=null;trip.lastCheck=null;wake();setStatus("Väntar på GPS-position…");
+  trip.on=true;trip.visited.clear();visitedCities.length=0;lastRegion=null;trip.lastCheck=null;wake();setStatus("Väntar på GPS-position…");
   trip.watch=navigator.geolocation.watchPosition(onPos,e=>setStatus(e.code===1?"Safari fick inte använda platsen. Tillåt Plats för webbplatsen i Inställningar → Integritet → Platstjänster → Safari-webbplatser.":"Ingen GPS-signal just nu."),{enableHighAccuracy:true,maximumAge:5000,timeout:30000});ui()}
 function stopTrip(){trip.on=false;if(trip.watch!=null)navigator.geolocation.clearWatch(trip.watch);trip.lock?.release?.();trip.lock=null;quiet();setStatus("Resan är avslutad.");ui()}
 function onPos(p){const c=p.coords;trip.loc={lat:c.latitude,lon:c.longitude,acc:c.accuracy,heading:c.heading,spd:c.speed};trip.speed=c.speed>0?c.speed*3.6:0;
@@ -281,8 +285,12 @@ async function check(force){
     const ms=L.spd>0?L.spd:0;const[lat,lon]=L.heading!=null&&!isNaN(L.heading)&&ms>3?project(L.lat,L.lon,L.heading,Math.min(ms*45,1500)):[L.lat,L.lon];
     const base=Math.max(5,Math.min(15,5+ms*3.6/10));setStatus("Letar efter orter i närheten…");
     let pick=null,found=[];
-    for(const r of [...new Set([base,base*2,30].map(x=>Math.min(x,30)))]){found=await WD.nearbyPlaces(lat,lon,r);
-      const c=found.filter(p=>force||!trip.visited.has(p.id)).filter(p=>S.small||(p.pop||0)>=1000);
+    // Stor stad i närheten? Berätta om staden i sin helhet i stället för om förorten.
+    const cities=await safe(()=>WD.bigCities(L.lat,L.lon))||[];
+    pick=cities.find(c=>(force||!trip.visited.has(c.id))&&(c.dist??99)<=cityR(c.pop))||null;
+    if(pick)visitedCities.push(pick);
+    if(!pick)for(const r of [...new Set([base,base*2,30].map(x=>Math.min(x,30)))]){found=await WD.nearbyPlaces(lat,lon,r);
+      const c=found.filter(p=>force||!trip.visited.has(p.id)).filter(p=>S.small||(p.pop||0)>=1000).filter(p=>force||!inCity(p));
       pick=c.sort((a,b)=>a.dist/(1+Math.log(1+(a.pop||50))/4)-b.dist/(1+Math.log(1+(b.pop||50))/4))[0]||null;if(pick)break}
     let sights=[];if(!pick||force)sights=await safe(()=>WD.nearbySights(lat,lon,base*2))||[];
     if(!pick&&on("SEVARDHETER"))pick=sights.find(s=>!trip.visited.has(s.id))||null;

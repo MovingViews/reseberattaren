@@ -81,6 +81,22 @@ class TravelService : Service(), LocationListener {
     private var lookupJob: Job? = null
     private var gpsFixTime = 0L
 
+    /** Stora städer som redan berättats om; deras förorter och stadsdelar hoppas över. */
+    private val visitedCities = mutableListOf<Place>()
+
+    /** Hur långt ut från centrum en stad räknas, beroende på storlek (6–22 km). */
+    private fun cityRadiusKm(pop: Long?): Double = max(6.0, min(22.0, 4.0 + (pop ?: 0L) / 50_000.0))
+
+    private fun insideVisitedCity(p: Place): Boolean {
+        if (p.lat == null || p.lon == null) return false
+        return visitedCities.any { c ->
+            if (c.id == p.id || c.lat == null || c.lon == null) return@any false
+            val res = FloatArray(1)
+            Location.distanceBetween(p.lat, p.lon, c.lat, c.lon, res)
+            res[0] / 1000.0 < cityRadiusKm(c.population) && (p.population ?: 0L) < (c.population ?: 0L) / 10
+        }
+    }
+
     /** Orter som redan berättats om under den här resan. */
     private val visited = mutableSetOf<String>()
 
@@ -117,6 +133,7 @@ class TravelService : Service(), LocationListener {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0,
         )
         visited.clear()
+        visitedCities.clear()
         StoryBuilder.travelMemory.last = null
         TravelState.setRunning(true)
         TravelState.setStatus("Väntar på GPS-position…")
@@ -207,7 +224,17 @@ class TravelService : Service(), LocationListener {
                 TravelState.setStatus("Letar efter orter i närheten…")
                 var place: Place? = null
                 var found: List<Place> = emptyList()
+                // Är vi vid en stor stad? Berätta då om staden i sin helhet i stället
+                // för om stadsdelen eller förorten vi råkar passera.
+                val cities = try {
+                    Wikidata.bigCities(location.latitude, location.longitude)
+                } catch (e: Exception) { emptyList() }
+                place = cities.firstOrNull { c ->
+                    (force || c.id !in visited) && (c.distanceKm ?: 99.0) <= cityRadiusKm(c.population)
+                }
+                if (place != null) visitedCities += place
                 for (r in radii) {
+                    if (place != null) break
                     found = try {
                         Wikidata.nearbyPlaces(lat, lon, r, limit = 25)
                     } catch (e: Exception) {
@@ -274,6 +301,7 @@ class TravelService : Service(), LocationListener {
         return candidates
             .filter { force || it.id !in visited }
             .filter { !it.isSight }
+            .filter { force || !insideVisitedCity(it) }
             .filter { small || (it.population ?: 0L) >= 1000L }
             .minByOrNull { p ->
                 val d = p.distanceKm ?: 0.0
