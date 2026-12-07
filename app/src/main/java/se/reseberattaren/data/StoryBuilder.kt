@@ -120,6 +120,14 @@ object StoryBuilder {
 
     private fun n(level: Level, short: Int, long: Int) = if (level == Level.MER) long else short
 
+    /** "Här bor ungefär 12 300 invånare." – bara för orter med fler än 3 000 invånare. */
+    private fun populationLine(pop: Long?): String? {
+        if (pop == null || pop <= 3000) return null
+        val rounded = if (pop < 100_000) (pop + 50) / 100 * 100 else (pop + 500) / 1000 * 1000
+        val text = String.format(java.util.Locale("sv", "SE"), "%,d", rounded).replace('\u00A0', ' ')
+        return "Här bor ungefär $text invånare."
+    }
+
     /** Tar bort meningar som bara upprepar kommun/län när vi redan är i samma område. */
     private fun withoutRegion(text: String, region: Region): String {
         if (region.labels.isEmpty()) return text
@@ -200,6 +208,7 @@ object StoryBuilder {
         // Intro: alltid ortens namn. "Om orten" styr hur mycket mer.
         val intro = buildString {
             append(introLine(place.name))
+            populationLine(place.population)?.let { append(' ').append(it) }
             if (on(Topic.ALLMANT)) {
                 var lead = article?.lead?.let { sentences(it, n(lvl(Topic.ALLMANT), 2, 4)) }.orEmpty()
                 if (sameRegion) lead = withoutRegion(lead, region)
