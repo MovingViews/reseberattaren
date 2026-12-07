@@ -1,6 +1,6 @@
 {
-  "name": "Reseberättaren",
-  "short_name": "Reseberättaren",
+  "name": "Reseberättaren.apple",
+  "short_name": "Reseberättaren.apple",
   "lang": "sv",
   "start_url": "./",
   "display": "standalone",

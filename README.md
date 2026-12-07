@@ -37,7 +37,7 @@ Ingen API-nyckel behövs.
 
 ## Webbversion för iPhone
 
-Mappen `web/` innehåller en webbversion med samma funktioner, som fungerar i Safari
+Mappen `apple/` (Reseberättaren.apple) innehåller en webbversion med samma funktioner, som fungerar i Safari
 på iPhone och kan läggas på hemskärmen (Dela → Lägg till på hemskärmen). Den
 publiceras med GitHub Pages via `.github/workflows/pages.yml`.
 
