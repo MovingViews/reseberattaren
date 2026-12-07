@@ -1,11 +1,14 @@
 package se.reseberattaren.data
 
 enum class Topic(val label: String) {
+    ALLMANT("Om orten"),
     HISTORIA("Historia"),
     SPORT("Sport"),
     PERSONER("Personligheter"),
+    FORETAG("Företag & näringsliv"),
     MAT("Matkultur"),
     MUSIK("Musik"),
+    SEVARDHETER("Sevärdheter"),
 }
 
 data class Place(

@@ -172,6 +172,8 @@ fun MainScreen(narrator: Narrator) {
                 }
             }
 
+            item { TopicsCard() }
+
             item { NearbyCard(narrator) }
 
             item { RouteCard() }
@@ -244,20 +246,6 @@ fun SettingsCard(narrator: Narrator, voices: List<se.reseberattaren.service.Voic
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Vad vill du höra om?", fontWeight = FontWeight.Bold)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Topic.entries.forEach { topic ->
-                    FilterChip(
-                        selected = topic in settings.topics,
-                        onClick = {
-                            Settings.update {
-                                it.copy(topics = if (topic in it.topics) it.topics - topic else it.topics + topic)
-                            }
-                        },
-                        label = { Text(topic.label) },
-                    )
-                }
-            }
             SwitchRow("Utförliga berättelser", settings.detailed) { v -> Settings.update { it.copy(detailed = v) } }
             SwitchRow("Ta med små orter och byar", settings.includeSmallPlaces) { v ->
                 Settings.update { it.copy(includeSmallPlaces = v) }
@@ -343,6 +331,32 @@ private fun lastKnownLocation(context: android.content.Context): android.locatio
     return lm.getProviders(true)
         .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
         .maxByOrNull { it.time }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TopicsCard() {
+    val settings by Settings.state.collectAsStateWithLifecycle()
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Vad vill du höra om?", fontWeight = FontWeight.Bold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Topic.entries.forEach { topic ->
+                    FilterChip(
+                        selected = topic in settings.topics,
+                        onClick = {
+                            Settings.update {
+                                it.copy(topics = if (topic in it.topics) it.topics - topic else it.topics + topic)
+                            }
+                        },
+                        label = { Text(topic.label) },
+                    )
+                }
+            }
+            Text("Tryck för att slå av eller på. Ortens namn sägs alltid.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }
 
 @Composable

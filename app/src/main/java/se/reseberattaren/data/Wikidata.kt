@@ -192,6 +192,23 @@ object Wikidata {
             .take(limit)
     }
 
+    /** Kända företag med huvudkontor på orten eller som grundades där. */
+    suspend fun companies(placeId: String, limit: Int = 6): List<Person> {
+        val q = """
+            SELECT ?c ?cLabel ?desc ?n WHERE {
+              ?c wdt:P159|wdt:P740 wd:$placeId ; wikibase:sitelinks ?n .
+              ?c wdt:P31/wdt:P279* wd:Q4830453 .
+              OPTIONAL { ?c schema:description ?desc . FILTER(LANG(?desc) = "sv") }
+              SERVICE wikibase:label { bd:serviceParam wikibase:language "sv,en" . }
+            } ORDER BY DESC(?n) LIMIT ${limit * 3}
+        """.trimIndent()
+        return sparql(q).map {
+            Person(qid(it.getValue("c")), it["cLabel"] ?: "", it["desc"], it["n"]?.toIntOrNull() ?: 0)
+        }.filter { it.name.isNotBlank() && !it.name.matches(Regex("Q\\d+")) }
+            .distinctBy { it.id }
+            .take(limit)
+    }
+
     /** Maträtter och livsmedel som kommer från orten. */
     suspend fun localFoods(placeId: String, limit: Int = 5): List<String> {
         val q = """

@@ -21,6 +21,12 @@ object StoryBuilder {
         "olympi", "orienterare", "bordtennis", "skridsko", "konståk", "racerförare", "speedway",
         "travkusk", "ryttare", "seglare", "kanot", "roddare", "volleyboll", "spjut", "höjdhopp",
     )
+    private val businessWords = listOf(
+        "företagare", "entreprenör", "affärsman", "affärskvinna", "affärsperson", "grundare",
+        "grundade", "vd", "verkställande direktör", "direktör", "industriman", "industrialist",
+        "finansman", "bankir", "köpman", "grosshandlare", "fabrikör", "redare", "näringslivs",
+        "investerare", "företagsledare", "styrelseordförande", "miljardär", "brukspatron",
+    )
     private val sportEventWords = listOf(
         "mästerskap", "vm ", "em ", "sm ", "olympiska", "match", "final", "cup", "turnering",
         "lopp", "rally", "grand prix", "tävling", "derby", "säsong", "spel", "championship",
@@ -34,6 +40,7 @@ object StoryBuilder {
 
     fun isMusician(p: Person) = p.description.hasAny(musicWords)
     fun isAthlete(p: Person) = p.description.hasAny(sportWords) && !isMusician(p)
+    fun isBusinessPerson(p: Person) = p.description.hasAny(businessWords) && !isMusician(p) && !isAthlete(p)
     fun isSportEvent(e: Event) = (e.name + " " + (e.description ?: "")).hasAny(sportEventWords)
 
     private fun sectionMatches(title: String, topic: Topic): Boolean {
@@ -44,6 +51,8 @@ object StoryBuilder {
             Topic.PERSONER -> listOf("kända personer", "personer", "personligheter", "kändisar", "kända").any { it in t }
             Topic.MAT -> Regex("""\bmat\b|matkultur|kök|kulinar|gastronom|restaurang|delikatess""").containsMatchIn(t)
             Topic.MUSIK -> "musik" in t
+            Topic.FORETAG -> listOf("näringsliv", "ekonomi", "industri", "företag", "handel").any { it in t }
+            Topic.ALLMANT, Topic.SEVARDHETER -> false
         }
     }
 
@@ -117,11 +126,13 @@ object StoryBuilder {
 
     private suspend fun buildPlace(place: Place, topics: Set<Topic>, detailed: Boolean): Story = coroutineScope {
         val articleJob = async { place.articleTitle?.let { safe { Wikipedia.article(it) } } }
-        val needPeople = Topic.PERSONER in topics || Topic.MUSIK in topics || Topic.SPORT in topics
+        val needPeople = Topic.PERSONER in topics || Topic.MUSIK in topics || Topic.SPORT in topics ||
+            Topic.FORETAG in topics
         val needEvents = Topic.HISTORIA in topics || Topic.SPORT in topics
         val peopleJob = async { if (needPeople) safe { Wikidata.peopleBornIn(place.id) } else null }
         val eventsJob = async { if (needEvents) safe { Wikidata.eventsAt(place.id) } else null }
         val clubsJob = async { if (Topic.SPORT in topics) safe { Wikidata.sportsClubs(place.id) } else null }
+        val companiesJob = async { if (Topic.FORETAG in topics) safe { Wikidata.companies(place.id) } else null }
         val foodJob = async { if (Topic.MAT in topics) safe { Wikidata.localFoods(place.id) } else null }
 
         val article = articleJob.await()
@@ -129,6 +140,7 @@ object StoryBuilder {
         val events = eventsJob.await().orEmpty()
         val clubs = clubsJob.await().orEmpty()
         val foods = foodJob.await().orEmpty()
+        val companies = companiesJob.await().orEmpty()
 
         val sentN = if (detailed) 4 else 2
         val listN = if (detailed) 4 else 2
@@ -142,8 +154,10 @@ object StoryBuilder {
         // Intro
         val intro = buildString {
             append(introLine(place.name))
-            val lead = article?.lead?.let { sentences(it, if (detailed) 3 else 2) }.orEmpty()
-            if (lead.isNotBlank()) append(' ').append(lead)
+            if (Topic.ALLMANT in topics) {
+                val lead = article?.lead?.let { sentences(it, if (detailed) 3 else 2) }.orEmpty()
+                if (lead.isNotBlank()) append(' ').append(lead)
+            }
         }
         segments += StorySegment(null, intro)
 
@@ -184,7 +198,7 @@ object StoryBuilder {
         }
 
         if (Topic.PERSONER in topics) {
-            val others = people.filterNot { isMusician(it) || isAthlete(it) }.take(listN + 1)
+            val others = people.filterNot { isMusician(it) || isAthlete(it) || isBusinessPerson(it) }.take(listN + 1)
             val text = buildString {
                 if (others.isNotEmpty()) {
                     append("Kända personer som är födda här är bland andra ")
@@ -195,6 +209,26 @@ object StoryBuilder {
                 }
             }
             if (text.isNotBlank()) segments += StorySegment(Topic.PERSONER, text)
+        }
+
+        if (Topic.FORETAG in topics) {
+            val text = buildString {
+                if (companies.isNotEmpty()) {
+                    append(heading("Näringsliv: här finns ", "Och näringslivet, här har vi tunga namn! Här finns "))
+                    append(listJoin(companies.take(listN + 1).map { personPhrase(it) })).append('.')
+                }
+                val profiles = people.filter { isBusinessPerson(it) }.take(listN)
+                if (profiles.isNotEmpty()) {
+                    if (isNotEmpty()) append(' ')
+                    append("Kända företagsprofiler härifrån är ")
+                    append(listJoin(profiles.map { personPhrase(it) })).append('.')
+                }
+                if (isEmpty()) {
+                    val s = sectionText(Topic.FORETAG)
+                    if (s.isNotBlank()) append("Om näringslivet: ").append(s)
+                }
+            }
+            if (text.isNotBlank()) segments += StorySegment(Topic.FORETAG, text)
         }
 
         if (Topic.MAT in topics) {

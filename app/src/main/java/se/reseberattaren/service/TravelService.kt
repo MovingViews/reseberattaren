@@ -32,6 +32,7 @@ import se.reseberattaren.TravelState
 import se.reseberattaren.data.Place
 import se.reseberattaren.data.RoutePlanner
 import se.reseberattaren.data.StoryBuilder
+import se.reseberattaren.data.Topic
 import se.reseberattaren.data.Wikidata
 import se.reseberattaren.ui.MainActivity
 import kotlin.math.cos
@@ -219,7 +220,9 @@ class TravelService : Service(), LocationListener {
                 val sights = if (place == null || force) {
                     try { Wikidata.nearbySights(lat, lon, baseKm * 2) } catch (e: Exception) { emptyList() }
                 } else emptyList()
-                if (place == null) place = sights.firstOrNull { it.id !in visited }
+                if (place == null && Topic.SEVARDHETER in Settings.current.topics) {
+                    place = sights.firstOrNull { it.id !in visited }
+                }
                 TravelState.setNearby(withDistance(location, found + sights))
                 if (place == null) {
                     TravelState.setStatus("Inget nytt inom 30 km just nu. Fortsätter att lyssna på GPS:en.")

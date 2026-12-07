@@ -26,10 +26,14 @@ object Settings {
 
     fun init(context: Context) {
         prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-        val topics = prefs.getStringSet("topics", null)
-            ?.mapNotNull { name -> Topic.entries.firstOrNull { it.name == name } }
-            ?.toSet()
-            ?: Topic.entries.toSet()
+        // Vi sparar de avvalda kategorierna, så att nya kategorier är påslagna från början.
+        val disabled = prefs.getStringSet("disabledTopics", null)
+            ?: prefs.getStringSet("topics", null)?.let { old ->
+                // Äldre version sparade de valda; räkna bara bort de som fanns då.
+                listOf("HISTORIA", "SPORT", "PERSONER", "MAT", "MUSIK").filterNot { it in old }.toSet()
+            }
+            ?: emptySet()
+        val topics = Topic.entries.filterNot { it.name in disabled }.toSet()
         _state.value = AppSettings(
             topics = topics,
             detailed = prefs.getBoolean("detailed", false),
@@ -45,7 +49,7 @@ object Settings {
         val s = transform(_state.value)
         _state.value = s
         prefs.edit()
-            .putStringSet("topics", s.topics.map { it.name }.toSet())
+            .putStringSet("disabledTopics", Topic.entries.filterNot { it in s.topics }.map { it.name }.toSet())
             .putBoolean("detailed", s.detailed)
             .putFloat("speechRate", s.speechRate)
             .putBoolean("smallPlaces", s.includeSmallPlaces)
